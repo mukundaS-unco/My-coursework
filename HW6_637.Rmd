@@ -1,0 +1,204 @@
+---
+title: "Transfer Function Analysis"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+  word_document: default
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r}
+#install.packages("tinytex")
+#tinytex::install_tinytex()
+library(xtable)
+
+
+pdf("analysis_output.pdf", width=8, height=10)
+
+
+library(knitr)
+```
+
+
+```{r}
+## -----------------------------
+## 1. Enter data
+## -----------------------------
+
+y <- c(
+  52.149, 47.205, 82.150,100.931, 98.408, 97.351, 96.489, 88.830, 80.876, 85.750, 72.351, 61.198,
+  46.561, 50.361, 83.236, 94.343, 84.748, 79.828, 69.068, 69.362, 59.404, 53.530, 50.212, 37.972,
+  40.157, 40.274, 66.592, 79.839, 87.341, 97.594, 82.434, 83.712, 78.194, 81.704, 69.088, 47.026,
+  45.234, 55.341, 79.325, 97.983, 86.806, 81.424, 86.398, 82.522, 80.078, 85.560, 64.819, 53.847,
+  51.300, 47.909, 71.941, 84.982, 91.301, 82.741, 73.523, 69.465, 71.504, 68.039, 55.069, 42.827,
+  33.363, 41.367, 61.879, 73.835, 74.848, 83.007, 75.461, 77.291, 75.961, 79.393, 67.443, 69.041,
+  54.856, 58.287, 91.584,116.013,115.627,116.946,107.747,111.663,102.149,102.882, 92.904, 80.362,
+  76.185, 76.306,111.358,119.840,135.167,131.870,119.078,131.324,120.491,116.990, 97.428, 73.195,
+  77.105, 73.560,105.136,120.453,131.643,114.822,114.746,106.806, 84.504, 86.004, 70.488, 46.767,
+  43.292, 57.593, 56.946,102.237, 96.340, 99.318, 90.715, 79.782, 73.443, 69.460, 57.898, 41.041,
+  39.791, 39.959, 62.498, 77.777, 92.782, 90.284, 92.782, 90.655, 84.517, 93.826, 71.646, 55.650
+)
+
+x <- c(
+  38,44,53,49,54,57,51,58,48,44,42,37,
+  42,43,53,49,49,40,40,36,29,31,26,23,
+  29,32,41,44,49,47,46,47,43,45,34,31,
+  35,43,46,46,43,41,44,47,41,40,32,32,
+  34,40,43,42,43,44,39,40,33,32,31,28,
+  29,36,42,43,44,44,45,48,44,45,40,37,
+  45,49,62,62,58,59,64,62,50,52,50,44,
+  51,56,60,65,64,63,63,72,61,65,51,47,
+  54,58,66,63,64,60,53,52,44,40,36,28,
+  36,42,53,53,55,48,47,43,39,33,30,23,
+  29,33,44,54,56,51,51,53,45,45,44,38
+)
+
+length(y); length(x)  # both should be 132
+
+```
+
+```{r}
+## Make monthly ts objects: Jan 1965 – Dec 1975
+y.ts <- ts(y, start = c(1965, 1), frequency = 12)
+x.ts <- ts(x, start = c(1965, 1), frequency = 12)
+
+```
+
+```{r}
+#Part (a): Plot and visually compare the series
+## Plot both series in the same figure
+plot.ts(cbind(y.ts, x.ts),
+        plot.type = "single",
+        col = c("steelblue", "tomato"),
+        lwd = 2,
+        ylab = "Thousands of units",
+        main = "Housing Starts (Y) and Housing Sales (X)")
+
+legend("topleft",
+       legend = c("Starts (Y_t)", "Sales (X_t)"),
+       col = c("steelblue", "tomato"),
+       lty = 1, bty = "n")
+
+```
+
+
+```{r}
+par(mfrow = c(1,2))
+acf(x.ts, lag.max = 36, main = "ACF of X_t")
+pacf(x.ts, lag.max = 36, main = "PACF of X_t")
+par(mfrow = c(1,1))
+
+```
+```{r}
+dx <- diff(x.ts)   # default is differences = 1
+dy <- diff(y.ts)
+Dx <- diff(x.ts, lag = 12)
+Dy <- diff(y.ts, lag = 12)
+
+```
+
+```{r}
+par(mfrow = c(1,2))
+acf(dx, lag.max = 36, main = "ACF of X_t")
+pacf(dx, lag.max = 36, main = "PACF of X_t")
+par(mfrow = c(1,1))
+
+```
+
+```{r}
+#install.packages("TSA")
+#install.packages("fable")
+library(TSA)
+library(fable)
+library(forecast)
+
+
+
+mod.x <- Arima(x.ts,
+               order = c(0,1,1),
+               seasonal = list(order = c(0,1,1), period = 12))
+
+summary(mod.x)
+checkresiduals(mod.x)
+
+```
+
+
+```{r}
+library(forecast)
+#1. Fit ARIMA to X and get prewhitened X
+mod.x <- Arima(x.ts,
+               order = c(0,1,1),
+               seasonal = c(0,1,1))
+
+x.filt <- residuals(mod.x)
+#2. Filter Y using the SAME model
+mod.y.same <- Arima(y.ts, model = mod.x)
+y.filt <- residuals(mod.y.same)
+#3. Compute the CCF
+ccf(x.filt, y.filt, lag.max = 24,
+    main = "CCF of Prewhitened X and Filtered Y")
+
+```
+
+```{r}
+#2.1 Fit dynamic regression (transfer function) with ARIMA errors
+library(forecast)
+
+## X model we already had
+mod.x <- Arima(x.ts,
+               order    = c(0,1,1),
+               seasonal = c(0,1,1))
+
+## Transfer-function: Y_t = ω * X_t + ARIMA noise
+mod.tf <- Arima(y.ts,
+                order    = c(0,1,1),
+                seasonal = c(0,1,1),
+                xreg     = x.ts)
+
+summary(mod.tf)
+
+```
+
+```{r}
+checkresiduals(mod.tf)       # or mod.tf.auto if you used that one
+
+```
+
+```{r}
+library(ggplot2)
+library(kableExtra)
+mod.tf <- Arima(y.ts,
+                order    = c(0,1,1),
+                seasonal = c(0,1,1),
+                xreg     = x.ts)
+#Forecast X 12 months ahead
+
+#We must forecast the input first.
+
+fc.x <- forecast(mod.x, h = 12)
+x.future <- fc.x$mean
+#Forecast Y using the transfer-function model
+fc.y <- forecast(mod.tf, xreg = x.future, h = 12)
+tab.fc.y<- data.frame(fc.y)
+tab.fc.y %>% kable(caption =" Table 1 Forecasts fo monthly housing starts for the next 12 month" )%>% kable_classic(full_width= F,html_font = "Times new Roman" )
+autoplot(fc.y) + ggtitle("12-Month Forecasts for Housing Starts")
+
+dev.off()
+
+```
+```{r}
+lines <- readLines("HW6_637.Rmd", encoding = "UTF-8")
+bad <- grepl("\uFE0F", lines)
+which(bad)
+lines[bad]
+
+```
+```{r}
+
+```
+

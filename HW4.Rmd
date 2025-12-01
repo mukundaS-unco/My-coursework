@@ -1,0 +1,660 @@
+---
+title: "Hw4"
+author: "Mukunda Sharma"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+setwd("/Users/mukundasharma/Library/Mobile Documents/com~apple~CloudDocs/Downloads/637/Data")
+
+# --- Q.1 Load the data -----------------------------------------------------------
+# Put Dubuque.txt in your working directory or use the full path.
+
+y <- scan("Dubuque.txt")   # monthly average temperatures
+head(y)
+y_ts <- ts(y, start = c(1964, 1), frequency = 12)
+```
+
+
+```{r}
+# --- Build harmonic regressors (t = 1,2,...,n) ------------------------------
+t <- seq_along(y_ts)
+c1 <- cos(2*pi*t/12)
+s1 <- sin(2*pi*t/12)
+```
+
+
+```{r}
+# --- 1(a) Fit the deterministic seasonal model -----------------------------------
+fit_harm <- lm(as.numeric(y_ts) ~ c1 + s1)  # includes intercept (β0) by default
+summary(fit_harm)
+
+# Coefficients:
+coef(fit_harm)        # β0 (intercept), β1 (c1), β2 (s1)
+```
+
+
+```{r}
+# --- Fitted values as a time series -----------------------------------------
+fitted_ts <- ts(fitted(fit_harm), start = start(y_ts), frequency = frequency(y_ts))
+round(fitted_ts,2)
+
+# --- Quick visualization -----------------------------------------------------
+plot(y_ts, main = "Dubuque Monthly Temperatures with Harmonic Fit",
+     ylab = "Temperature", xlab = "Year")
+lines(fitted_ts, lwd = 2)
+
+# --- Optional: residual diagnostics -----------------------------------------
+par(mfrow = c(2,2))
+plot(fit_harm)  # residuals, QQ, etc.
+par(mfrow = c(1,1))
+
+#par(mfrow = c(2, 1))
+acf(residuals(fit_harm), main = "ACF of Residuals")
+pacf(residuals(fit_harm), main = "PACF of Residuals")
+#par(mfrow = c(2, 1))
+
+
+```
+
+```{r}
+# --- Assuming fit_harm from Q1(a) already exists ---
+resid_harm <- residuals(fit_harm)
+y_ts <- ts(scan("Dubuque.txt"), start = c(1964, 1), frequency = 12)
+
+# --- Step 1: Inspect ACF/PACF for AR pattern -------------------------------
+par(mfrow = c(2,1))
+acf(resid_harm, main = "ACF of Harmonic Model Residuals")
+pacf(resid_harm, main = "PACF of Harmonic Model Residuals")
+par(mfrow = c(1,1))
+```
+
+
+```{r}
+# --- Step 2: Fit AR models to residuals -------------------------------------
+ar1_fit <- arima(resid_harm, order = c(1,0,0))   # AR(1)
+ar2_fit <- arima(resid_harm, order = c(2,0,0))   # AR(2)
+
+summary(ar1_fit)
+summary(ar2_fit)
+
+AIC(ar1_fit); AIC(ar2_fit)
+BIC(ar1_fit); BIC(ar2_fit)
+
+# --- Step 3: Compare & choose model with smaller AIC/BIC --------------------
+# Suppose AR(1) fits best, we can refit the full model (harmonic + AR(1) errors)
+
+fit_harm_ar1 <- arima(y_ts, order = c(1,0,0),
+                      xreg = cbind(cos(2*pi*seq_along(y_ts)/12),
+                                   sin(2*pi*seq_along(y_ts)/12)))
+summary(fit_harm_ar1)
+
+# --- Step 4: Check residuals of final model ---------------------------------
+par(mfrow = c(2,1))
+acf(residuals(fit_harm_ar1), main = "ACF of Final Model Residuals")
+pacf(residuals(fit_harm_ar1), main = "PACF of Final Model Residuals")
+par(mfrow = c(1,1))
+
+```
+
+```{r}
+#     Q1.C).    ##################################################
+n <- length(y_ts)
+new_t <- (n + 1):(n + 2)
+newdata <- data.frame(
+  c1 = cos(2*pi*new_t/12),
+  s1 = sin(2*pi*new_t/12)
+)
+
+# 95% prediction intervals (for new observations)
+pred_pi <- predict(fit_harm, newdata = newdata,
+                   interval = "prediction", level = 0.95)
+pred_pi
+```
+
+```{r}
+# --- Packages ---
+# install.packages(c("forecast", "tseries"))  # if needed
+library(forecast)
+library(tseries)
+
+# --- Load data as monthly ts (Jan 1964–Dec 1975) ---
+y <- scan("/Users/mukundasharma/Desktop/UNCO/Fall 2025/Downloads/637/Data/Dubuque.txt")
+y_ts <- ts(y, start = c(1964, 1), frequency = 12)
+
+# --- (Optional) quick stationarity guidance ---
+ndiffs(y_ts); nsdiffs(y_ts)
+```
+```{r}
+# ============================================================
+# 1) IDENTIFICATION
+#    Goal: choose differencing orders (d, D) and get a feel for p,q,P,Q
+# ============================================================
+
+# Visual inspection
+# ---- Packages ----
+# install.packages(c("forecast","tseries","ggplot2"))  # if needed
+library(forecast)
+library(tseries)
+library(ggplot2)
+autoplot(y_ts) + labs(title = "Dubuque Monthly Temperatures", x = "Year", y = "°F")
+ggseasonplot(y_ts, year.labels = TRUE) + labs(title = "Seasonal Plot (by Month)")
+ggsubseriesplot(y_ts) + labs(title = "Seasonal Subseries Plot")
+
+# Unit-root style guidance for differencing
+d_suggest <- ndiffs(y_ts)      # non-seasonal differences suggested
+D_suggest <- nsdiffs(y_ts)     # seasonal differences suggested (period = 12)
+c(d_suggest = d_suggest, D_suggest = D_suggest)
+```
+
+
+```{r}
+# ============================================================
+# SRM 637 — Q1(d)  (Identification → Estimation → Diagnostics → Forecast)
+# Data: Dubuque.txt (monthly temps; Jan 1964–Dec 1975)
+# ============================================================
+
+# ---- Packages ----
+# install.packages(c("forecast","tseries","ggplot2"))  # if needed
+library(forecast)
+library(tseries)
+library(ggplot2)
+out_path <- "/Users/mukundasharma/Desktop/UNCO/Fall 2025/Downloads/637/Assignments_mukunda/hw4_637"
+# ---- Load data ----
+y <- scan("Dubuque.txt")
+y_ts <- ts(y, start = c(1964, 1), frequency = 12)
+
+# =========================
+# 1) IDENTIFICATION
+png(file.path(out_path, "q1d_identification_acf_pacf.png"), width = 1200, height = 600)
+par(mfrow = c(1, 2))
+acf(na.omit(y_id), main = "ACF after seasonal differencing (D=1)")
+pacf(na.omit(y_id), main = "PACF after seasonal differencing (D=1)")
+par(mfrow = c(1, 1))
+dev.off()
+
+# --- Residual diagnostics ---
+png(file.path(out_path, "q1d_residual_diagnostics.png"), width = 1200, height = 600)
+checkresiduals(fit_sarima)
+dev.off()
+
+# --- Forecast plot ---
+png(file.path(out_path, "q1d_forecast_plot.png"), width = 1200, height = 600)
+autoplot(forecast(fit_sarima, h = 10, level = c(80, 95))) +
+  labs(title = "SARIMA(1,0,0)(1,1,0)[12]: 10-step Forecasts",
+       x = "Year", y = "Temperature (°F)")
+dev.off()
+
+```
+
+
+```{r}
+# =========================
+# 2) ESTIMATION
+# Use SARIMA(1,0,0)(1,1,0)[12] with drift (per your identification)
+# =========================
+
+
+fit_sarima <- Arima(
+  y_ts,
+  order    = c(1, 0, 0),
+  seasonal = c(1, 1, 0),
+  include.constant = TRUE  # drift/intercept
+)
+
+cat("\n--- Model summary ---\n")
+print(summary(fit_sarima))
+cat("AIC:", AIC(fit_sarima), "\n")
+
+# =========================
+# 3) DIAGNOSTIC CHECK
+# =========================
+png(file.path(out_path,"q1d_residual_diagnostics.png", width = 1200, height = 600))
+checkresiduals(fit_sarima)  # residual ts + ACF + normal Q-Q + Ljung-Box
+dev.off()
+
+lb <- Box.test(residuals(fit_sarima), lag = 24, type = "Ljung-Box")
+cat("\n--- Ljung-Box (lag=24) ---\n")
+print(lb)
+
+# =========================
+# 4) FORECAST (10 steps with 80/95% PI)
+# =========================
+fc10 <- forecast(fit_sarima, h = 10, level = c(80, 95))
+cat("\n--- 10-step forecasts ---\n")
+print(fc10)
+
+# Plot forecast to PNG
+png(file.path(out_path,"q1d_forecast_plot.png", width = 1200, height = 600)
+print(autoplot(fc10) +
+        labs(title = "SARIMA(1,0,0)(1,1,0)[12]: 10-step Forecasts",
+             x = "Year", y = "Temperature (°F)"))
+dev.off()
+
+# Save a neat forecast table
+fc_tbl <- data.frame(
+  step = 1:10,
+  point = as.numeric(fc10$mean),
+  lo80  = as.numeric(fc10$lower[, "80%"]),
+  hi80  = as.numeric(fc10$upper[, "80%"]),
+  lo95  = as.numeric(fc10$lower[, "95%"]),
+  hi95  = as.numeric(fc10$upper[, "95%"])
+)
+write.csv(fc_tbl, "q1d_forecast_table.csv", row.names = FALSE)
+
+cat("\nFiles written:\n",
+    "- q1d_identification_acf_pacf.png\n",
+    "- q1d_residual_diagnostics.png\n",
+    "- q1d_forecast_plot.png\n",
+    "- q1d_forecast_table.csv\n")
+
+
+```
+
+
+
+
+
+```{r}
+#     # ============================================================
+# SRM 637 — Q2  Coal Production Data (1952–1959)
+# ============================================================
+
+# --- Packages ---
+library(forecast)
+library(tseries)
+library(ggplot2)
+
+# --- Load data ---
+coal <- scan("coal.txt")
+coal_ts <- ts(coal, start = c(1952, 1), frequency = 12)
+
+# --- Basic time-series plot ---
+autoplot(coal_ts) +
+  labs(title = "Monthly Coal Production (1952–1959)",
+       x = "Year", y = "Coal Production (Seasonally Adjusted)")
+
+adf.test(coal_ts)
+
+
+```
+```{r}
+# Difference once if needed
+coal_diff <- diff(coal_ts)
+
+# Re-plot and test again
+autoplot(coal_diff) +
+  labs(title = "Differenced Coal Series",
+       x = "Year", y = "Differenced Values")
+
+adf.test(coal_diff)
+
+```
+```{r}
+par(mfrow = c(2,1))
+acf(na.omit(coal_diff), main = "ACF of differenced coal series")
+pacf(na.omit(coal_diff), main = "PACF of differenced coal series")
+par(mfrow = c(1,1))
+
+```
+```{r}
+# --- Candidate models ---
+fit_ar1 <- Arima(coal_ts, order = c(1,1,0))
+fit_ma1 <- Arima(coal_ts, order = c(0,1,1))
+fit_arma <- Arima(coal_ts, order = c(1,1,1))
+
+# --- Manual AICc function ---
+AICc_manual <- function(m) {
+  n <- length(m$residuals)
+  k <- length(coef(m)) + 1
+  AIC(m) + (2*k*(k+1)) / (n - k - 1)
+}
+
+n <- length(coal_ts)
+
+compare_df <- data.frame(
+  Model = c("ARIMA(1,1,0)", "ARIMA(0,1,1)", "ARIMA(1,1,1)"),
+  AICc = c(AICc_manual(fit_ar1), AICc_manual(fit_ma1), AICc_manual(fit_arma)),
+  BIC  = c(BIC(fit_ar1), BIC(fit_ma1), BIC(fit_arma)),
+  HQ   = c(AIC(fit_ar1) + 2*log(log(n))*length(coef(fit_ar1)),
+           AIC(fit_ma1) + 2*log(log(n))*length(coef(fit_ma1)),
+           AIC(fit_arma) + 2*log(log(n))*length(coef(fit_arma))),
+  FPE  = c((sum(residuals(fit_ar1)^2)/n)*(n+length(coef(fit_ar1)))/(n-length(coef(fit_ar1))),
+           (sum(residuals(fit_ma1)^2)/n)*(n+length(coef(fit_ma1)))/(n-length(coef(fit_ma1))),
+           (sum(residuals(fit_arma)^2)/n)*(n+length(coef(fit_arma)))/(n-length(coef(fit_arma)))),
+  CAT  = c(log(sum(residuals(fit_ar1)^2)) + 2*length(coef(fit_ar1))/n,
+           log(sum(residuals(fit_ma1)^2)) + 2*length(coef(fit_ma1))/n,
+           log(sum(residuals(fit_arma)^2)) + 2*length(coef(fit_arma))/n)
+)
+
+compare_df[order(compare_df$AICc), ]
+
+
+```
+```{r}
+# ---------------------------------------------------------
+# Diagnostic Checking for Best Model: ARIMA(0,1,1)
+# ---------------------------------------------------------
+
+# Load required libraries
+library(forecast)
+library(tseries)
+
+# Fit the best model (if not already done)
+fit_best <- Arima(coal_ts, order = c(0,1,1))
+summary(fit_best)
+
+# ---- 1. Residual Diagnostics (Plot + Normality + ACF) ----
+checkresiduals(fit_best)
+
+# This command gives:
+#  - Time plot of residuals
+#  - ACF of residuals
+#  - Histogram with normal density curve
+#  - Ljung–Box test p-value at bottom of plot
+
+# ---- 2. Ljung-Box test (independence of residuals) ----
+Box.test(residuals(fit_best), lag = 24, type = "Ljung-Box")
+
+# Interpretation:
+#  H0: residuals are white noise (no autocorrelation)
+#  If p-value > 0.05 → residuals are independent → good model.
+
+# ---- 3. Shapiro–Wilk test (normality of residuals) ----
+shapiro.test(residuals(fit_best))
+
+# Interpretation:
+#  H0: residuals are normally distributed
+#  If p-value > 0.05 → normality holds (good).
+
+# ---- 4. Plot standardized residuals manually (optional) ----
+par(mfrow = c(3,1))
+plot(rstandard(fit_best), type = "l", main = "Standardized Residuals")
+acf(residuals)
+par(mfrow = c(3,1))
+```
+```{r}
+# ---------------------------------------------------------
+# 12-Step-Ahead Forecast from Best Model: ARIMA(0,1,1)
+# ---------------------------------------------------------
+
+library(forecast)
+library(ggplot2)
+library(kableExtra)
+# --- Fit the best model (if not already fitted) ---
+fit_best <- Arima(coal_ts, order = c(0,1,1))
+summary(fit_best)
+
+# --- Generate 12-step forecasts (80% and 95% CI) ---
+fc <- forecast(fit_best, h = 12, level = c(80, 95))
+
+# --- Display forecast summary ---
+print(fc)%>% kbl(caption = "Twelve step ahead forecast")%>% kable_classic(full_width = F, html_font= "Times New Roman")
+
+# --- Plot forecast using ggplot style ---
+autoplot(fc) +
+  labs(
+    title = "12-Step-Ahead Forecast from ARIMA(0,1,1)",
+    x = "Year",
+    y = "Seasonally Adjusted Coal Production"
+  ) +
+  theme_minimal()
+
+# --- Save the forecast plot as PNG ---
+png(file.path(out_path, "coal_forecast.png"), width = 1000, height = 600)
+autoplot(fc) +
+  labs(
+    title = "12-Step-Ahead Forecast from ARIMA(0,1,1)",
+    x = "Year",
+    y = "Seasonally Adjusted Coal Production"
+  ) +
+  theme_minimal()
+dev.off()
+
+```
+```{r}
+# --------------------------------------------
+# Q3: Best model for Dubuque temps by AICc & BIC
+# --------------------------------------------
+library(forecast)
+
+# Data
+y <- scan("Dubuque.txt")
+y_ts <- ts(y, start = c(1964,1), frequency = 12)
+
+# --- Best by AICc (allow seasonal models) ---
+best_aicc <- auto.arima(
+  y_ts,
+  seasonal = TRUE,
+  stepwise = FALSE,
+  approximation = FALSE,
+  ic = "aicc"
+)
+best_aicc
+AIC(best_aicc); BIC(best_aicc)
+
+# --- Best by BIC/SBC (often prefers simpler models) ---
+best_bic <- auto.arima(
+  y_ts,
+  seasonal = TRUE,
+  stepwise = FALSE,
+  approximation = FALSE,
+  ic = "bic"
+)
+best_bic
+AIC(best_bic); BIC(best_bic)
+```
+
+
+```{r}
+# ---- Step 3: Residual diagnostics ----
+checkresiduals(best_aicc)
+Box.test(residuals(best_aicc), lag = 24, type = "Ljung-Box")
+checkresiduals(best_bic)
+Box.test(residuals(best_bic), lag = 24, type = "Ljung-Box")
+```
+
+
+
+```{r}
+fc_q3 <- forecast(best_aicc, h = 12)
+autoplot(fc_q3) +
+  labs(title = "12-Step Forecast: ARIMA(0,0,0)(2,1,0)[12]",
+       x = "Year", y = "Temperature (°F)")
+
+```
+
+
+```{r}
+# --- 10-step forecasts (optional) ---
+fc_aicc <- forecast(best_aicc, h = 10)
+fc_bic  <- forecast(best_bic,  h = 10)
+autoplot(fc_aicc) + ggplot2::labs(title = "Best-by-AICc: 10-step Forecasts")
+autoplot(fc_bic)  + ggplot2::labs(title = "Best-by-BIC: 10-step Forecasts")
+
+```
+```{r}
+# ---------------------------------------------------------
+# SRM 637 — Assignment 4, Question 4(a)
+# Sheep Population Forecasts (1936–1939)
+# ---------------------------------------------------------
+
+library(forecast)
+
+# --- Step 1: Read Data and Split ---------------------------------------------
+sheep <- scan("sheep.txt")
+sheep_ts <- ts(sheep, start = 1867, frequency = 1)  # annual
+train <- window(sheep_ts, end = 1935)
+test  <- window(sheep_ts, start = 1936)
+
+# --- Step 2: ARIMA Models ----------------------------------------------------
+fit_arima310 <- Arima(train, order = c(3,1,0))
+fit_arima200 <- Arima(train, order = c(2,0,0))
+fc_arima310 <- forecast(fit_arima310, h = 4)
+fc_arima200 <- forecast(fit_arima200, h = 4)
+
+# --- Step 3: Simple Exponential Smoothing (SES) -------------------------------
+fit_ses_02   <- ses(train, alpha = 0.2,   h = 4)
+fit_ses_0515 <- ses(train, alpha = 0.515, h = 4)
+
+# --- Step 4: Double Exponential Smoothing (DES) -------------------------------
+# Use valid (0–1) parameters to avoid ETS errors
+fit_des_0106 <- holt(train, alpha = 0.106, beta = 0.106, h = 4)
+fit_des_0762 <- holt(train, alpha = 0.762, beta = 0.762, h = 4)
+
+# --- Step 5: Manual Holt Models (to reproduce α1>1 case) ----------------------
+holt_fixed <- function(y, alpha, beta, h = 4, l0 = NULL, b0 = NULL) {
+  y <- as.numeric(y)
+  n <- length(y)
+  if (is.null(l0)) l0 <- y[1]
+  if (is.null(b0)) b0 <- y[2] - y[1]
+  l <- l0; b <- b0
+  for (t in 1:n) {
+    y_t <- y[t]
+    l_new <- alpha * y_t + (1 - alpha) * (l + b)
+    b_new <- beta * (l_new - l) + (1 - beta) * b
+    l <- l_new; b <- b_new
+  }
+  f <- numeric(h)
+  for (k in 1:h) f[k] <- l + k*b
+  return(f)
+}
+
+# Holt manual specifications
+fc_holt1 <- holt_fixed(train, alpha = 0.106, beta = 0.106, h = 4)
+fc_holt2 <- holt_fixed(train, alpha = 1.503, beta = 0.015, h = 4)
+
+# --- Step 6: Gather forecasts ------------------------------------------------
+actual <- as.numeric(test)
+methods <- list(
+  "ARIMA(3,1,0)"        = fc_arima310$mean,
+  "ARIMA(2,0,0)"        = fc_arima200$mean,
+  "SES (0.2)"            = fit_ses_02$mean,
+  "SES (0.515)"          = fit_ses_0515$mean,
+  "DES (0.106)"          = fit_des_0106$mean,
+  "DES (0.762)"          = fit_des_0762$mean,
+  "Holt (0.106,0.106)"   = fc_holt1,
+  "Holt (1.503,0.015)"   = fc_holt2
+)
+
+# --- Step 7: Compute forecast errors -----------------------------------------
+results <- data.frame(
+  Method = names(methods),
+  `1936` = NA, `1937` = NA, `1938` = NA, `1939` = NA
+)
+
+for (i in seq_along(methods)) {
+  fc <- as.numeric(methods[[i]])
+  results[i, 2:5] <- round(actual - fc, 2)
+}
+
+print(results)
+
+# --- Step 8: Optional — save to CSV ------------------------------------------
+write.csv(results, "sheep_forecast_errors.csv", row.names = FALSE)
+
+```
+
+```{r}
+# ---------------------------------------------------------
+# SRM 637 — Q4(b): Error metrics for 1936–1939 (sheep.txt)
+# ---------------------------------------------------------
+library(forecast)
+library(xtable)
+
+# ---- Data & split (same as 4a) ----
+sheep <- scan("sheep.txt")
+sheep_ts <- ts(sheep, start = 1867, frequency = 1)  # annual
+train <- window(sheep_ts, end = 1935)
+test  <- window(sheep_ts, start = 1936)             # length 4
+actual <- as.numeric(test)
+
+# ---- Models (same as 4a) ----
+fit_arima310 <- Arima(train, order = c(3,1,0))
+fit_arima200 <- Arima(train, order = c(2,0,0))
+fc_arima310  <- as.numeric(forecast(fit_arima310, h = 4)$mean)
+fc_arima200  <- as.numeric(forecast(fit_arima200, h = 4)$mean)
+
+fit_ses_02   <- as.numeric(ses(train, alpha = 0.2,   h = 4)$mean)
+fit_ses_0515 <- as.numeric(ses(train, alpha = 0.515, h = 4)$mean)
+
+fit_des_0106 <- as.numeric(holt(train, alpha = 0.106, beta = 0.106, h = 4)$mean)
+fit_des_0762 <- as.numeric(holt(train, alpha = 0.762, beta = 0.762, h = 4)$mean)
+
+# manual Holt to allow alpha>1, matches the assignment’s second Holt spec
+holt_fixed <- function(y, alpha, beta, h = 4, l0 = NULL, b0 = NULL) {
+  y <- as.numeric(y)
+  if (is.null(l0)) l0 <- y[1]
+  if (is.null(b0)) b0 <- y[2] - y[1]
+  l <- l0; b <- b0
+  for (t in seq_along(y)) {
+    l_new <- alpha * y[t] + (1 - alpha) * (l + b)
+    b_new <- beta  * (l_new - l) + (1 - beta) * b
+    l <- l_new; b <- b_new
+  }
+  sapply(1:h, function(k) l + k*b)
+}
+fc_holt1 <- holt_fixed(train, alpha = 0.106, beta = 0.106, h = 4)
+fc_holt2 <- holt_fixed(train, alpha = 1.503, beta = 0.015,  h = 4)
+
+# ---- Collect forecasts (ensure ordering matches the handout) ----
+FCS <- list(
+  "ARIMA(3,1,0)"              = fc_arima310,
+  "ARIMA(2,0,0)"              = fc_arima200,
+  "SES (0.2)"                 = fit_ses_02,
+  "SES (0.515)"               = fit_ses_0515,
+  "DES (0.106)"               = fit_des_0106,
+  "DES (0.762)"               = fit_des_0762,
+  "Holt (0.106, 0.106)"       = fc_holt1,
+  "Holt (1.503, 0.015)"       = fc_holt2
+)
+
+# ---- Metric helpers (errors defined as Actual - Forecast) ----
+mpe  <- function(a, f) mean( (a - f) / a ) * 100
+mae  <- function(a, f) mean( abs(a - f) )
+mse  <- function(a, f) mean( (a - f)^2 )
+mape <- function(a, f) mean( abs(a - f) / a ) * 100
+
+# ---- Build metrics table ----
+metrics <- data.frame(
+  Method = names(FCS),
+  MPE   = NA_real_,
+  MAE   = NA_real_,
+  MSE   = NA_real_,
+  MAPE  = NA_real_,
+  stringsAsFactors = FALSE
+)
+
+for (i in seq_along(FCS)) {
+  f <- FCS[[i]]
+  metrics$MPE[i]  <- mpe(actual, f)
+  metrics$MAE[i]  <- mae(actual, f)
+  metrics$MSE[i]  <- mse(actual, f)
+  metrics$MAPE[i] <- mape(actual, f)
+}
+
+# tidy formatting
+metrics_out <- metrics
+metrics_out[, 2:5] <- round(metrics_out[, 2:5], 3)
+metrics_out <- metrics_out[order(metrics_out$MSE), ]  # smallest MSE first
+print(metrics_out)
+
+# ---- Write LaTeX table to a file (and also print) ----
+tab <- xtable(metrics_out,
+              caption = "Part 4(b): Error metrics over 1936--1939 (errors = Actual $-$ Forecast).",
+              label = "tab:q4b_metrics",
+              align = c("l","l","r","r","r","r"))
+print(tab, include.rownames = FALSE, sanitize.text.function = identity,
+      file = "q4b_metrics.tex")
+
+# Also save a CSV if you like
+write.csv(metrics_out, "q4b_metrics.csv", row.names = FALSE)
+
+```
+
+

@@ -1,0 +1,170 @@
+---
+title: "637_5"
+author: "Mukunda Sharma"
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r}
+# ---- 0) Packages ----
+# install.packages(c("quantmod","dplyr","ggplot2","forecast","tibble","lubridate"))
+library(quantmod)
+library(dplyr)
+library(ggplot2)
+library(forecast)
+library(tibble)
+library(lubridate)
+
+# ---- 1) Get data from FRED (no API key needed) ----
+# Monthly U.S. Unemployment Rate (percent), series id: UNRATE
+getSymbols("UNRATE", src = "FRED", auto.assign = TRUE)  # xts object
+
+```
+
+
+```{r}
+# Put into a tidy tibble
+df <- UNRATE |>
+  as_tibble(rownames = "date") |>
+  mutate(date = as.Date(date)) |>
+  rename(rate = UNRATE)
+str(df)
+
+```
+
+
+```{r}
+# Restrict to assignment window (adjust if you like)
+df <- df |> filter(date >= as.Date("2015-01-01") & date <= as.Date("2025-11-01"))
+
+# ---- 2) Build intervention regressors ----
+event_date <- as.Date("2020-03-01")  # COVID onset marker
+
+df <- df |>
+  mutate(
+    step_covid  = as.integer(date >= event_date),                 # level shift
+    pulse_covid = as.integer(date == event_date),                 # one-month spike
+    ramp_covid  = pmax(0L, interval(event_date, date) %/% months(1)) # 0,1,2,... after event
+  )
+
+plot(df$date, df$rate, type = "b", pch = 16, main = "U.S. Unemployment Rate (2015–2025)",
+     xlab = "Date", ylab = "Unemployment Rate (%)")
+abline(v = as.Date("2020-03-01"), col = "red", lty = 2)
+```
+
+
+```{r}
+# ---- 3) Quick plot ----
+ggplot(df, aes(date, rate)) +
+  geom_line() +
+  geom_vline(xintercept = event_date, linetype = 2) +
+  labs(title = "U.S. Unemployment Rate (2015–2025)",
+       x = "Date", y = "Unemployment Rate (%)")
+```
+
+
+```{r}
+# ---- 4) Prepare ts objects ----
+# monthly frequency = 12
+y_ts <- ts(df$rate, frequency = 12, start = c(year(min(df$date)), month(min(df$date))))
+```
+
+
+```{r}
+library(lubridate)
+library(dplyr)
+
+# Define the intervention date
+event_date <- as.Date("2020-03-01")
+
+# Create intervention variables
+df <- df |>
+  mutate(
+    step_covid  = as.integer(date >= event_date),
+    pulse_covid = as.integer(date == event_date),
+    ramp_covid  = pmax(0L, interval(event_date, date) %/% months(1))
+  )
+
+# Check that they exist
+names(df)
+```
+
+
+```{r}
+# xreg matrices for ARIMAX
+X_step_ramp <- as.matrix(df[, c("step_covid","ramp_covid")])
+X_pulse     <- as.matrix(df[,"pulse_covid"])
+
+# ---- 5) Baseline ARIMA (no intervention) ----
+fit_base <- auto.arima(y_ts, stepwise = FALSE, approximation = FALSE)
+fit_base
+checkresiduals(fit_base)
+```
+
+
+```{r}
+# ---- 6) ARIMAX with interventions (step + ramp) ----
+fit_int <- auto.arima(y_ts, xreg = X_step_ramp,
+                      stepwise = FALSE, approximation = FALSE)
+summary(fit_int)
+checkresiduals(fit_int)
+```
+
+```{r}
+# ---- 7) 12-month forecasts ----
+h <- 12
+# Build future dates
+last_date <- max(df$date)
+future_dates <- seq(from = last_date %m+% months(1), by = "1 month", length.out = h)
+
+# Future xreg for the chosen intervention model (step + ramp)
+future_step  <- rep(1L, h)  # after the event, step stays 1
+future_ramp  <- max(df$ramp_covid) + seq_len(h)  # continues increasing
+newx <- cbind(step_covid = future_step, ramp_covid = future_ramp)
+
+fc_base <- forecast(fit_base, h = h)
+fc_int  <- forecast(fit_int,  xreg = newx, h = h)
+
+# ---- 8) Plot forecasts (baseline vs intervention) ----
+autoplot(fc_base) + ggtitle("Baseline ARIMA Forecast (No Intervention)")
+
+autoplot(fc_int)  + ggtitle("ARIMAX Forecast (Step + Ramp Interventions)")
+
+# Combined comparison plot (overlay)
+# Build data frame for ggplot overlay
+df_fc_base <- tibble(
+  date  = c(df$date, future_dates),
+  mean  = c(fitted(fit_base), fc_base$mean),
+  lower = c(rep(NA, length(fitted(fit_base))), fc_base$lower[,"95%"]),
+  upper = c(rep(NA, length(fitted(fit_base))), fc_base$upper[,"95%"]),
+  model = "Baseline"
+)
+
+df_fc_int <- tibble(
+  date  = c(df$date, future_dates),
+  mean  = c(as.numeric(fitted(fit_int)), as.numeric(fc_int$mean)),
+  lower = c(rep(NA, length(fitted(fit_int))), fc_int$lower[,"95%"]),
+  upper = c(rep(NA, length(fitted(fit_int))), fc_int$upper[,"95%"]),
+  model = "Intervention"
+)
+
+df_obs <- df |> select(date, rate)
+
+ggplot() +
+  geom_line(data = df_obs, aes(date, rate), alpha = 0.6) +
+  geom_line(data = df_fc_base, aes(date, mean, color = model), linewidth = 0.9) +
+  geom_ribbon(data = df_fc_base, aes(date, ymin = lower, ymax = upper, fill = model),
+              alpha = 0.12) +
+  geom_line(data = df_fc_int, aes(date, mean, color = model), linewidth = 0.9) +
+  geom_ribbon(data = df_fc_int, aes(date, ymin = lower, ymax = upper, fill = model),
+              alpha = 0.12) +
+  geom_vline(xintercept = event_date, linetype = 2) +
+  scale_color_manual(values = c("Baseline" = "#1b9e77", "Intervention" = "#d95f02")) +
+  scale_fill_manual(values  = c("Baseline" = "#1b9e77", "Intervention" = "#d95f02")) +
+  labs(title = "Unemployment Rate: Baseline vs Intervention Forecasts",
+       x = "Date", y = "Rate (%)", color = "Model", fill = "Model")
+
+```
+
